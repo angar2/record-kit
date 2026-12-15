@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>local.record-kit.recorder</string>
+	<key>CFBundleName</key>
+	<string>record-kit Recorder</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>record-kit이 온라인 강의와 화상 회의 소리를 받아쓰려고 컴퓨터 소리를 녹음합니다.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>record-kit이 회의 내용을 받아쓰려고 마이크 소리를 녹음합니다.</string>
+</dict>
+</plist>

@@ -1,0 +1,7 @@
+installed/
+data/records/*/.internal/
+.project/
+__pycache__/
+.DS_Store
+data/records/.current
+data/records/.pid

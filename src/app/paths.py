@@ -1,0 +1,89 @@
+"""모든 파일 위치를 한 곳에 둔다. 다른 파일은 경로 글자를 직접 쓰지 않고 여기 이름만 쓴다.
+훅(bash)은 같은 위치를 src/agents/assistant/hooks/_common.sh 에 따로 적는다. 여기를 바꾸면 거기도 맞춘다."""
+import os
+
+APP_DIR = os.path.dirname(os.path.abspath(os.path.realpath(__file__)))   # src/app
+ROOT = os.path.dirname(os.path.dirname(APP_DIR))                          # 리포 루트
+SRC = os.path.join(ROOT, "src")
+MAIN_PY = os.path.join(APP_DIR, "main.py")
+
+# 설치가 받거나 만든 것(git 제외)
+INSTALLED = os.path.join(ROOT, "installed")
+LAUNCHER = os.path.join(INSTALLED, "record-kit")          # 실행기: venv 파이썬으로 main.py를 실행
+VENV = os.path.join(INSTALLED, "venv")
+RECORDER = os.path.join(INSTALLED, "recorder")            # 녹음기 실행 파일(build-recorder가 만든다)
+RECORDER_HASH = os.path.join(INSTALLED, "recorder.src-hash")   # 그 녹음기를 만든 소스의 해시
+DEFAULT_MODEL = os.path.join(INSTALLED, "ggml-large-v3-turbo-q5_0.bin")
+
+# 프로그램
+RECORDER_SRC = os.path.join(SRC, "recorder", "recorder.swift")
+RECORDER_PLIST = os.path.join(SRC, "recorder", "Info.plist")
+RECORDER_ID = "local.record-kit.recorder"
+ASSISTANT_DIR = os.path.join(SRC, "agents", "assistant")
+AGENT_SCRIPT = os.path.join(ASSISTANT_DIR, "start-agent.sh")
+ASSISTANT_PROMPT = os.path.join(ASSISTANT_DIR, "PROMPT.md")
+ASSISTANT_SETTINGS = os.path.join(ASSISTANT_DIR, "settings.template.json")
+HOOKS_DIR = os.path.join(ASSISTANT_DIR, "hooks")
+NOTETAKER_DIR = os.path.join(SRC, "agents", "notetaker")
+NOTETAKER_PROMPT = os.path.join(NOTETAKER_DIR, "PROMPT.md")
+NOTETAKER_SETTINGS = os.path.join(NOTETAKER_DIR, "settings.template.json")
+TEMPLATES_DIR = os.path.join(NOTETAKER_DIR, "templates")  # 종류별 정리 양식(회의.md, 강의.md ...)
+
+# 쓰는 사람의 것
+DATA = os.path.join(ROOT, "data")
+CONFIG = os.path.join(DATA, "config")
+HINTS = os.path.join(CONFIG, "hints.txt")                 # 음성 인식 용어 힌트
+MISHEARD = os.path.join(CONFIG, "misheard.tsv")           # 잘못 들은 말 → 바른 말 자동 교정표
+IMPORT_RULES = os.path.join(ROOT, "data", "config", "import-rules.json")   # import-terms의 팀별 규칙(사람 이름·회사 용어)
+RECORDS = os.path.abspath(os.environ.get("RK_RECORDS") or os.path.join(DATA, "records"))   # 기록 폴더들
+CURRENT = os.path.join(RECORDS, ".current")               # 진행 중인 기록 폴더 경로 한 줄
+PIDFILE = os.path.join(RECORDS, ".pid")                   # 돌고 있는 record의 PID
+
+# ── 기록 폴더 안 (폴더 기준 상대 경로) ──
+SUMMARY = "summary.md"                                    # 회의록(맨 위 정보 칸)
+TRANSCRIPT = "transcript.md"                              # 대화 기록 완성본
+OUTPUTS = "outputs"                                       # 어시스턴트가 지크 요청으로 만든 결과물
+INTERNAL = ".internal"
+_P, _S, _L = ".internal/pending", ".internal/state", ".internal/logs"
+ANSWERS = f"{_P}/from-checks.md"        # 확인 필요 칸의 답 한 줄씩: Q2 맞음 / Q1 무시 / Q3 직접 쓴 말. 노트테이커가 읽는다
+QUEUE = f"{_P}/from-assistant.md"       # 어시스턴트가 올린 반영할 것(Stop 훅 queue-from-reply.sh가 적음)
+AUDIO_DIR = ".internal/audio"           # take-NN/ 녹음 원본
+LIVE = ".internal/stt/live.md"          # 실시간 인식 줄
+CORRECTED_DIR = ".internal/stt/corrected"   # 구간 다시 인식본
+VERSIONS_DIR = ".internal/versions"     # 보정 전 백업
+LOG_RECORDER = f"{_L}/recorder.log"
+LOG_RECORD = f"{_L}/record.log"
+LOG_STT_LIVE = f"{_L}/stt-live.log"
+LOG_STT_REPASS = f"{_L}/stt-repass.log"
+LOG_STT_CORRECT = f"{_L}/stt-correct.log"
+LOG_LATENCY = f"{_L}/stt-latency.tsv"   # 개발용 지연 측정(쓰기만 함)
+LOG_CORRECT = f"{_L}/correct.log"
+LOG_NOTETAKER = f"{_L}/notetaker.log"
+KIND = f"{_S}/kind"                     # 정리 종류(templates/ 파일 이름). 없으면 회의
+CONTEXT_FILE = f"{_S}/context"          # 배경 자료 경로 한 줄(없으면 자료 없음)
+TITLE_LOCK = f"{_S}/title-lock"         # 고정한 제목(노트테이커가 바꾸지 않는다)
+PANES = f"{_S}/window/panes.json"       # 고스티 창·칸 id(창 닫기에 씀)
+OWNER = f"{_S}/window/owner"            # 대화 기록 칸의 PID(노트테이커는 이 칸이 사라지면 마지막 정리 뒤 끝낸다)
+FOCUS = f"{_S}/window/focus"            # 확인 필요 칸에서 누른 줄의 시각(대화 기록 칸이 그 줄로 간다)
+REFLECT = f"{_S}/window/reflect"        # 반영 버튼을 누르면 생김: 노트테이커가 보고 지우며 곧바로 정리
+STATE = f"{_S}/record/state.json"       # 녹음 상태: recording / paused / stopped / correcting / corrected
+REC_ARGS = f"{_S}/record/args.json"     # 처음 녹음에 쓴 옵션(이어 녹음 때 같은 옵션으로 띄운다)
+REC_STATUS = f"{_S}/record/status.json" # 녹음기 상태(0.1초마다): 대화 기록 칸이 상태, 소리 막대, 경고를 그린다
+SOURCE_CTL = f"{_S}/record/source"      # 녹음 중 소리(mic, system, both)와 마이크 장치 UID 두 줄
+EVENTS = f"{_S}/record/events"          # 알림 줄(시각\t종류\t글): 소리 빠짐 등
+INPUT_POS = f"{_S}/record/input-pos"    # 시험용 소리 파일을 어디까지 흘렸나(초)
+SUM_STATUS = f"{_S}/notetaker/status.json"
+NOTE_PROGRESS = f"{_S}/notetaker/progress.json"   # 노트테이커가 어디까지 읽었나(줄 수)
+NOTE_PREV = f"{_S}/notetaker/prev.md"   # 직전 정리(바뀐 줄 표시용)
+CORRECT_STATUS = f"{_S}/correct/status.json"      # 보정 진행(pid, pct, eta)
+FINAL_STATE = f"{_S}/correct/result"    # 보정 결과: running / done / skipped / failed
+
+LAYOUT_DIRS = [OUTPUTS, _P, AUDIO_DIR, CORRECTED_DIR, VERSIONS_DIR, _L,
+               f"{_S}/window", f"{_S}/record", f"{_S}/notetaker", f"{_S}/correct", f"{_S}/assistant"]
+
+
+def ensure_layout(folder):
+    """기록 폴더 안 하위 폴더를 만든다(이미 있으면 그대로). 기록 폴더를 쓰기 전에 부른다."""
+    for d in LAYOUT_DIRS:
+        os.makedirs(os.path.join(folder, d), exist_ok=True)
+    return folder
