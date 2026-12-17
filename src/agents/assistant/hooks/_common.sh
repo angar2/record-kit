@@ -12,11 +12,12 @@ P_LIVE=".internal/stt/live.md"
 P_CORRECTED=".internal/stt/corrected"
 P_QUEUE=".internal/pending/from-assistant.md"
 P_KIND=".internal/state/kind"
-P_CONTEXT=".internal/state/context"
+P_BACKGROUND=".internal/state/background"
 P_SENT_LIVE=".internal/state/assistant/sent-live"
 P_SENT_CORRECTED=".internal/state/assistant/sent-corrected"
 P_SENT_SUMMARY=".internal/state/assistant/sent-summary"
 P_QUEUE_LAST=".internal/state/assistant/queue-last"
+P_SESSIONS=".internal/state/assistant/sessions"
 
 # 기록 폴더 찾기: RK_RECORD_DIR 환경 변수 → $RK_RECORDS/.current 파일 순서
 find_record_dir() {

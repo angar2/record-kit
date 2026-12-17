@@ -3,7 +3,7 @@
 claude --settings '<JSON>' 으로 바로 넘긴다(리포를 옮겨도 다시 만들 것이 없다)."""
 import json, os, sys
 
-from paths import ASSISTANT_DIR, ASSISTANT_SETTINGS, HOOKS_DIR, NOTETAKER_DIR, NOTETAKER_SETTINGS, RECORDS
+from paths import APPROVALS, USER_FILE, ASSISTANT_DIR, ASSISTANT_SETTINGS, HOOKS_DIR, NOTETAKER_DIR, NOTETAKER_SETTINGS, ORGANIZER_DIR, ORGANIZER_SETTINGS, RECORDS
 
 
 def claude_md_excludes(start):
@@ -29,20 +29,64 @@ def fill_template(tpl, start):
     return json.loads(text)
 
 
-def agent_settings(which, context=None):
-    """which = assistant | notetaker. context(배경 자료 경로)를 주면 어시스턴트가 그 자료를 읽을 수 있게 허용을 더한다."""
+def agent_settings(which, background=None):
+    """which = assistant | notetaker. background(배경 자료 경로)를 주면 어시스턴트가 그 자료를 읽을 수 있게 허용을 더한다."""
     if which == "notetaker":
         return fill_template(NOTETAKER_SETTINGS, NOTETAKER_DIR)
-    cfg = fill_template(ASSISTANT_SETTINGS, ASSISTANT_DIR)
-    if context:
-        c = os.path.abspath(os.path.expanduser(context))
+    if which == "organizer":
+        cfg = fill_template(ORGANIZER_SETTINGS, ORGANIZER_DIR)
+    else:
+        cfg = fill_template(ASSISTANT_SETTINGS, ASSISTANT_DIR)
+    if background:
+        c = os.path.abspath(os.path.expanduser(background))
         rule = "/" + c + ("/**" if os.path.isdir(c) else "")   # 권한 규칙에서 절대 경로는 `//`로 시작한다
         cfg.setdefault("permissions", {}).setdefault("allow", []).append(f"Read({rule})")
     return cfg
 
 
 def run_settings(args):
-    """record-kit settings assistant|notetaker [--context 경로]: 설정 JSON 한 줄을 출력한다(start-agent.sh가 쓴다)."""
-    ctx = args.context if args.context is not None else os.environ.get("RK_CONTEXT")
+    """record-kit settings assistant|notetaker|organizer [--background 경로]: 설정 JSON 한 줄을 출력한다(start-agent.sh가 쓴다)."""
+    ctx = args.background if args.background is not None else os.environ.get("RK_BACKGROUND")
     sys.stdout.write(json.dumps(agent_settings(args.which, ctx or None), ensure_ascii=False) + "\n")
+    return 0
+
+
+APPROVAL_STEPS = {                      # 승인 설정 키 → 사용자에게 묻는 말(ask일 때)
+    "close_meeting": "회의를 끝내고 창을 닫을까요?",
+    "correct": "보정이 안 됐어요. 보정할까요?",
+    "organize": "회의록을 정리할까요?",
+    "finalize": "draft를 다 썼어요. final로 넘어갈까요?",
+    "finish": "정리를 끝낼까요?",
+}
+
+
+def load_approvals():
+    """data/config/approvals.yaml을 읽어 {키: 'ask' | 'auto'}. 파일·키가 없거나 값이 이상하면 ask(물어요)."""
+    out = {k: "ask" for k in APPROVAL_STEPS}
+    try:
+        import yaml
+        d = yaml.safe_load(open(APPROVALS, encoding="utf-8")) or {}
+    except Exception:
+        d = {}
+    for k in out:
+        if isinstance(d, dict) and d.get(k) in ("ask", "auto"):
+            out[k] = d[k]
+    return out
+
+
+def user_name():
+    """data/config/user.yaml의 name(세션이 사용자를 부를 이름). 파일·값이 없으면 '사용자'."""
+    try:
+        import yaml
+        d = yaml.safe_load(open(USER_FILE, encoding="utf-8")) or {}
+    except Exception:
+        d = {}
+    name = d.get("name") if isinstance(d, dict) else None
+    return str(name).strip() if name and str(name).strip() else "사용자"
+
+
+def run_approvals(args):
+    """record-kit approvals: 단계별 승인 설정(ask 물어요 / auto 알아서 해요)을 출력한다. 세션들이 게이트마다 본다."""
+    for k, v in load_approvals().items():
+        print(f"{k}\t{v}\t{APPROVAL_STEPS[k]}")
     return 0

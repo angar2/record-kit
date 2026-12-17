@@ -6,7 +6,7 @@ from audio import AudioStore, BORDER, FRAME, OVERLAP, Segmenter
 from common import SOURCE_NAME, SR, hms, now, read_json, write_json
 from folder import new_meeting_folder
 from paths import LAUNCHER, RECORDER, RECORDER_HASH, RECORDER_ID, RECORDER_PLIST, RECORDER_SRC, RECORDS, ensure_layout, AUDIO_DIR, CURRENT, DEFAULT_MODEL, INPUT_POS, LOG_LATENCY, LOG_RECORDER, LOG_STT_LIVE, LOG_STT_REPASS, PIDFILE, REC_ARGS, REC_STATUS, SOURCE_CTL
-from transcribe import Transcript, collapse_repeats, fix_terms, free_port, is_hallucination, load_misheard, load_terms, norm, pcm_to_wav, post_inference, run_whisper_cli, split_dialog, transcribe_pcm
+from transcribe import Transcript, collapse_repeats, fix_terms, free_port, is_hallucination, load_misheard, norm, pcm_to_wav, post_inference, run_whisper_cli, split_dialog, transcribe_pcm
 
 def recorder_src_hash():
     """녹음기 소스(recorder.swift, Info.plist) 내용의 해시. 파일 시각은 git 브랜치를 바꿀 때마다 바뀌어 쓰지 않는다."""
@@ -149,14 +149,11 @@ def run_record(args):
             f.write((args.source or "mic") + "\n" + mic + "\n")
         fcmd = [cap, "--" + (args.source or "mic"), "--ctl", ctl]
 
-    # 용어 힌트는 기본으로 끈다: 3차 비교(2026-12-09)에서 힌트를 걸면 용어는 바르게 적혀도 말이 더 많이 빠지고
-    # 힌트 낱말이 새어 나왔다. 용어는 misheard.tsv 자동 교정과 노트테이커의 용어 목록으로 바로잡는다
-    prompt = load_terms() if args.hint else None
+    # 받아쓰기 서버에 용어 힌트는 걸지 않는다: 3차 비교(2026-12-09)에서 힌트를 걸면 용어는 바르게 적혀도 말이 더 많이 빠지고
+    # 힌트 낱말이 새어 나왔다. 용어는 맥락 사전의 자동 교정과 노트테이커의 간략 설명으로 바로잡는다
     port = free_port()
     scmd = ["whisper-server", "-m", model, "-l", "ko", "-sns", "-nth", "0.6", "-bs", "5", "-bo", "5",
             "-t", "4", "--port", str(port), "--host", "127.0.0.1"]
-    if prompt:
-        scmd += ["--prompt", prompt]
     slog = open(os.path.join(folder, LOG_STT_LIVE), "a")
     server = subprocess.Popen(scmd, stdout=slog, stderr=slog, stdin=subprocess.DEVNULL, start_new_session=True)
     ff = None
@@ -235,7 +232,7 @@ def run_record(args):
         pass
 
     print(f"회의 폴더: {folder}")
-    print(f"모델: {os.path.basename(model)} / 용어 힌트: {'있음(--hint)' if prompt else '끔'} / 오인식 자동 교정: {len(load_misheard())}쌍")
+    print(f"모델: {os.path.basename(model)} / 오인식 자동 교정: {len(load_misheard())}쌍")
     if repass_on:
         print(f"구간 재전사: {args.repass_min}분마다, 모델 {os.path.basename(rmodel)}, 소리 파일 {'남김' if args.keep_audio else '재전사 뒤 지움'}")
     else:
@@ -257,7 +254,7 @@ def run_record(args):
             pcm, t_start, t_end = item
             seg_sec = len(pcm) / 2 / SR
             try:
-                text, ok = transcribe_pcm(port, pcm, prompt)
+                text, ok = transcribe_pcm(port, pcm)
             except Exception as e:
                 print(f"(전사 실패: {e})", file=sys.stderr)
                 continue
@@ -309,7 +306,7 @@ def run_record(args):
         state["repassing"] = True
         t_a = now()
         try:
-            segs, rc = run_whisper_cli(wavp, rmodel, repass_prompt)
+            segs, rc = run_whisper_cli(wavp, rmodel, None)
         finally:
             state["repassing"] = False
         took = now() - t_a
@@ -350,7 +347,6 @@ def run_record(args):
                 rlog.write(f"{hms(now())}\tchunk {i}\t실패 {e}\n")
                 rlog.flush()
 
-    repass_prompt = prompt if args.repass_prompt == "hint" else None
     rt2 = None
     if repass_on:
         rt2 = threading.Thread(target=repass_worker, daemon=True)

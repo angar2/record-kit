@@ -2,7 +2,7 @@
 # Stop 훅: 어시스턴트가 이번 답에 쓴 "내용정리 대기: 종류 | 내용" 줄을 기록 폴더 .internal/pending/from-assistant.md에 [HH:MM:SS] 종류 | 내용 으로 옮긴다.
 #  - 어시스턴트는 파일 쓰기 권한이 없다. 대기 목록에 올리는 길은 이 줄 하나뿐이다.
 #  - 노트테이커가 from-assistant.md 새 줄을 읽어 반영한다(녹음 중엔 정기 정리, 녹음 뒤엔 반영 버튼).
-#  - 메모: 기록 폴더의 .internal/state/assistant/queue-last(이미 옮긴 턴의 지크 말 uuid). 같은 턴을 두 번 옮기지 않는다.
+#  - 메모: 기록 폴더의 .internal/state/assistant/queue-last(이미 옮긴 턴의 사용자 말 uuid). 같은 턴을 두 번 옮기지 않는다.
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/_common.sh"
 INPUT="$(cat)"
@@ -21,7 +21,7 @@ try:
     rows = [json.loads(l) for l in open(tp, encoding="utf-8") if l.strip()]
 except (OSError, ValueError):
     rows = []
-for r in reversed(rows):                      # 마지막 지크 말 뒤의 동료 글을 모은다
+for r in reversed(rows):                      # 마지막 사용자 말 뒤의 동료 글을 모은다
     m = r.get("message") or {}
     c = m.get("content")
     if r.get("type") == "user" and not r.get("isSidechain"):

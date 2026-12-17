@@ -4,7 +4,7 @@ import sys, threading, queue, time, uuid, wave, urllib.request, math, unicodedat
 
 from audio import BORDER, CLOCK_EVERY
 from common import GAP_RE, hms, now, pid_alive, read_json, read_lines, write_json
-from folder import current_folder, read_state, recorder_pid, title_lock
+from folder import current_folder, mark_closed, read_state, recorder_pid, title_lock
 from notetaker import strip_info, SUM_TIME_RE, answer_lines, reflect_count, split_summary
 from paths import ANSWERS, CORRECT_STATUS, FINAL_STATE, FOCUS, LIVE, LOG_CORRECT, LOG_NOTETAKER, LOG_RECORD, MAIN_PY, NOTE_PREV, OWNER, REC_ARGS, REC_STATUS, REFLECT, SOURCE_CTL, STATE, SUMMARY, SUM_STATUS, TRANSCRIPT
 from record import ensure_recorder
@@ -946,7 +946,7 @@ class LogPane:
             msg = "확인 필요한 항목이 남아있어요. 그래도 보정할까요?" if left else "보정할까요?"
             segs = [("  ", ""), (msg, fg(C_F)), ("  ", ""), (" ✓ ", BTN + fg(C_NEW), "yes"), (" ", ""), (" ✕ ", BTN, "no")]
         else:
-            # ⏸ ⏹ ⏺는 같은 글꼴에서 나와 크기와 높이가 맞는다(■ ●은 다른 글꼴이라 ⏸ 옆에서 크고 처져 보였다, 2026-12-13 지크 지적)
+            # ⏸ ⏹ ⏺는 같은 글꼴에서 나와 크기와 높이가 맞는다(■ ●은 다른 글꼴이라 ⏸ 옆에서 크고 처져 보였다, 2026-12-13 사용자 지적)
             B = {"pause": (" ⏸ ", BTN), "stop": (" ⏹ ", BTN_STOP), "record": (" ⏺ ", BTN + fg(C_REC)), "correct": (" ❖ ", BTN)}
             acts = {"recording": ["pause", "stop"], "paused": ["record", "stop"], "stopped": ["record", "correct"],
                     "correcting": ["stop"], "corrected": ["record", "correct"]}.get(s, [])
@@ -992,10 +992,14 @@ class LogPane:
                 self.press(h)
 
     def close(self):
-        """칸이 닫힘: 화면 없이 마이크가 켜져 있으면 안 되므로 녹음을 멈춘다(보정과 정리는 뒤에서 마저 끝난다)."""
-        if self.state.get("state") == "recording":
-            self.stop_recorder()
-            self.set_state("stopped", stop_at=now(), mark="■")
+        """칸이 닫힘: 화면 없이 마이크가 켜져 있으면 안 되므로 녹음을 멈춘다(보정과 정리는 뒤에서 마저 끝난다).
+        그리고 회의가 끝났다는 표시(state/closed)를 남긴다. 리포 세션이 이 표시를 보고 정리를 시작한다."""
+        try:
+            if self.state.get("state") == "recording":
+                self.stop_recorder()
+                self.set_state("stopped", stop_at=now(), mark="■")
+        finally:
+            mark_closed(self.folder)
 
 
 PANE_FRAC = {"ask": 0.30, "log": 0.38}     # 창 세로에서 칸이 차지할 몫(목업 비율)

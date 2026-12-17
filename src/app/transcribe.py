@@ -1,11 +1,11 @@
 """음성 인식(whisper.cpp) 호출, 인식 글 다듬기, 용어 교정, 대화 기록 파일 쓰기."""
 import argparse, shutil, collections, datetime, io, json, os, re, shlex, signal, socket, subprocess
-import sys, threading, queue, time, uuid, wave, urllib.request, math, unicodedata
+import threading, queue, time, uuid, wave, urllib.request, math, unicodedata
 import numpy as np
 
 from audio import FRAME, secs_of_day
 from common import GAP_RE, SR, hms, now
-from paths import CORRECTED_DIR, HINTS, LIVE, IMPORT_RULES, MISHEARD, TRANSCRIPT
+from paths import CORRECTED_DIR, LIVE, TRANSCRIPT
 
 HALLU_EXACT = {
     "감사합니다", "시청해주셔서감사합니다", "시청해주셔서", "구독과좋아요", "구독과좋아요부탁드립니다",
@@ -142,124 +142,29 @@ def accept(raw, prompt, seg_sec):
     return text, ok, loop
 
 
-def term_list():
-    """hints.txt의 이름, 용어 목록(빈 줄, # 줄과 파일, 식별자형 이름 제외)."""
-    if not os.path.isfile(HINTS):
-        return []
-    out = []
-    for line in open(HINTS, encoding="utf-8"):
-        line = line.strip().lstrip("-*•").strip()
-        if not line or line.startswith("#"):
-            continue
-        line = re.split(r"\s+[-–—:]\s+|[:：]", line)[0].strip().strip("`*")
-        if line and line not in out and not re.search(r"[-_/]", line):   # 파일, 식별자형 이름은 힌트에서 뺀다(전사에 그대로 새어 나옴)
-            out.append(line)
-    return out
-
-
-def load_terms():
-    """받아쓰기 서버에 거는 용어 힌트 문장(420자까지). `record --hint`일 때만 쓴다."""
-    out = term_list()
-    if not out:
-        return None
-    s = "회의에서 쓰는 용어: " + ", ".join(out) + "."
-    return s[:420]
-MIS_SKIP_NOTE = ("추정", "⚠", "맥락", "문맥", "미상", "잡음", "폐기", "…")
-
-
-def load_import_rules():
-    """팀마다 다른 교정 규칙(data/config/import-rules.json). 사람 이름과 회사 용어가 들어가므로 코드에 두지 않는다.
-    short_ok: 두 글자라도 바꿔도 되는 말 / block: 흔한 낱말이라 바꾸면 안 되는 말 / override: 바른 말을 이것으로 /
-    extra: 용어집에 없지만 더할 쌍 / nick: 사람 이름 → 닉네임 / name_prefix_ok: "~님" 오인식 중 바꿔도 되는 이름 앞말"""
-    try:
-        d = json.load(open(IMPORT_RULES, encoding="utf-8"))
-    except (OSError, ValueError):
-        d = {}
-    return {"short_ok": set(d.get("short_ok", [])), "block": set(d.get("block", [])), "override": d.get("override", {}),
-            "extra": d.get("extra", {}), "nick": d.get("nick", {}), "name_prefix_ok": tuple(d.get("name_prefix_ok", []))}
-
-
-def parse_misheard(glossary_text):
-    """용어집 7절 표에서 (잘못 들은 말, 바른 말) 쌍 중 자동 교정해도 안전한 것만 뽑는다."""
-    R = load_import_rules()
-    lines = glossary_text.splitlines()
-    try:
-        a = next(i for i, l in enumerate(lines) if l.startswith("## 7."))
-        b = next(i for i, l in enumerate(lines) if i > a and l.startswith("## ") and not l.startswith("## 7."))
-    except StopIteration:
-        return []
-    pairs = {}
-    for l in lines[a:b]:
-        cells = [c.strip() for c in l.strip().strip("|").split("|")]
-        if not l.startswith("| ") or len(cells) < 2 or "녹취 표기" in l or not cells[1].startswith("**"):
-            continue
-        wrong_cell, right_cell = cells[0], cells[1]
-        if any(k in right_cell for k in MIS_SKIP_NOTE):
-            continue
-        m = re.search(r"회의록에는 \*\*(.+?)\*\*", right_cell)
-        bolds = re.findall(r"\*\*(.+?)\*\*", right_cell)
-        right = m.group(1) if m else (bolds[0] if len(bolds) == 1 else ", ".join(bolds))
-        right = re.sub(r"\s*\(.*?\)", "", right.replace("`", "").replace("\\", "")).strip()
-        alts = [x.strip() for x in re.split(r",\s+|\s+/\s+|\s+·\s+", right) if x.strip()]
-        wrongs = [w.strip() for w in re.split(r",\s+", wrong_cell) if w.strip()]
-        for k, w in enumerate(wrongs):
-            if re.search(r"[()\[\]*/`]", w) or w in R["block"]:
-                continue
-            if len(norm(w)) < 3 and w not in R["short_ok"]:
-                continue
-            if w.endswith("님") and not (R["name_prefix_ok"] and w.startswith(R["name_prefix_ok"])):     # 이름 오인식은 그 회의에서만 맞을 수 있다
-                continue
-            r = alts[k] if len(alts) == len(wrongs) else alts[0]
-            r = R["override"].get(w, R["nick"].get(r, r))
-            if r and norm(r) != norm(w) and len(r) <= 20:
-                pairs[w] = r
-    pairs.update({w: r for w, r in R["extra"].items() if w not in pairs})
-    return sorted(pairs.items(), key=lambda p: -len(p[0]))
-
-
-def run_import_terms(args):
-    src = os.path.abspath(os.path.expanduser(args.glossary))
-    try:
-        pairs = parse_misheard(open(src, encoding="utf-8").read())
-    except OSError as e:
-        print(f"용어집을 읽지 못했습니다: {e}", file=sys.stderr)
-        return 1
-    if not pairs:
-        print("용어집에서 '## 7.' 오인식 사전 표를 찾지 못했습니다.", file=sys.stderr)
-        return 1
-    with open(MISHEARD, "w", encoding="utf-8") as f:
-        f.write(f"# 받아쓴 글 자동 교정표(잘못 들은 말<TAB>바른 말). {src} 7절에서 {hms(now())[:5]}에 가져옴. 다시 가져오면 덮어씀\n")
-        for w, r in pairs:
-            f.write(f"{w}\t{r}\n")
-    print(f"{len(pairs)}쌍을 {MISHEARD}에 저장했습니다.")
-    return 0
-
-
-_mis_cache = {"mtime": None, "rules": []}
+_mis_cache = {"rules": None}
 
 
 def load_misheard():
-    try:
-        mt = os.path.getmtime(MISHEARD)
-    except OSError:
-        return []
-    if _mis_cache["mtime"] != mt:
+    """맥락 사전에서 뽑은 자동 교정 규칙 [(패턴, 바른 말)]. 프로세스마다 처음 한 번만 만든다. 사전이 없거나 깨지면 빈 목록."""
+    if _mis_cache["rules"] is None:
         rules = []
-        for line in open(MISHEARD, encoding="utf-8"):
-            if line.startswith("#") or "\t" not in line:
-                continue
-            w, r = line.rstrip("\n").split("\t", 1)
-            if not w or not r:
-                continue
+        try:
+            from context import Book, misheard_pairs
+            book = Book()
+            pairs = misheard_pairs(book)[0] if book.exists() else []
+        except Exception:
+            pairs = []
+        for w, r in pairs:
             esc = re.escape(w)
             pat = re.compile(rf"(?<![A-Za-z0-9]){esc}(?![A-Za-z0-9])" if re.search(r"[A-Za-z0-9]", w) else esc)
             rules.append((pat, r))
-        _mis_cache.update(mtime=mt, rules=rules)
+        _mis_cache["rules"] = rules
     return _mis_cache["rules"]
 
 
 def fix_terms(text):
-    """misheard.tsv의 잘못 들은 말을 바른 말로 바꾼다. 이미 바른 말의 일부인 자리는 건드리지 않는다."""
+    """맥락 사전의 잘못 들은 말(heard_as)을 바른 말로 바꾼다. 이미 바른 말의 일부인 자리는 건드리지 않는다."""
     for pat, right in load_misheard():
         if not pat.search(text):
             continue

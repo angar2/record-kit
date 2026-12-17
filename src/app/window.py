@@ -3,9 +3,9 @@ import argparse, shutil, collections, datetime, io, json, os, re, shlex, signal,
 import sys, threading, queue, time, uuid, wave, urllib.request, math, unicodedata
 
 from common import DEFAULT_KIND, SOURCE_NAME, SYSTEM_KINDS
-from folder import current_folder, kinds, new_meeting_folder, recorder_alive
+from folder import current_folder, kinds, mark_closed, new_meeting_folder, recorder_alive
 from notetaker import load_template
-from paths import CONTEXT_FILE, CURRENT, KIND, LAUNCHER, PANES, RECORDS, TITLE_LOCK
+from paths import BACKGROUND_FILE, CURRENT, LAUNCHER, MAIN_PY, PANES, RECORDS
 from assistant import assistant_cmd
 from record import ensure_recorder, stop_recorder
 
@@ -54,7 +54,13 @@ end run'''
 
 
 def run_stop(args):
-    """녹음기를 끈다. --close면 이 회의 창도 닫는다."""
+    """녹음기를 끈다. --close면 이 회의 창도 닫는다. --detach면 따로 떨어진 프로세스로 돌리고 바로 돌아온다
+    (어시스턴트가 자기 창을 닫을 때: 창이 닫히며 어시스턴트가 꺼져도 닫기가 끝까지 간다)."""
+    if getattr(args, "detach", False):
+        cmd = [sys.executable, MAIN_PY, "stop"] + (["--close"] if getattr(args, "close", False) else [])
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        print("녹음을 멈추고" + (" 회의 창을 닫습니다." if getattr(args, "close", False) else "니다."))
+        return 0
     rc = stop_recorder()
     if getattr(args, "close", False):
         return close_meeting_window(rc)
@@ -86,6 +92,8 @@ def close_meeting_window(rc):
         # 2) 그래도 남아 있으면 창을 닫는다(칸 프로그램은 창이 닫힐 때 끝난다)
         res = osa(GHOSTTY_CLOSE_WIN, [w])
         print("회의 창을 닫았습니다." if res in ("closed", "gone") else f"창 닫기 결과: {res}")
+        if res in ("closed", "gone"):
+            mark_closed(folder)                   # 대화 기록 칸이 남기지만, 못 남겼을 때를 대비
     except Exception as e:
         print(f"창 닫기 실패: {e} (창은 직접 닫으세요)", file=sys.stderr)
     return rc
@@ -134,8 +142,8 @@ def run_start(args):
         return 1
     tpl = load_template(kind)
     ctx = None
-    if args.context:
-        ctx = os.path.abspath(os.path.expanduser(args.context))
+    if args.background:
+        ctx = os.path.abspath(os.path.expanduser(args.background))
         if not os.path.exists(ctx):
             print(f"배경 자료가 없습니다: {ctx}", file=sys.stderr)
             return 1
@@ -145,20 +153,17 @@ def run_start(args):
     if not (args.input or args.lavfi) and not ensure_recorder():
         return 1
     term = args.terminal or detect_terminal()
-    folder = new_meeting_folder(args.name)
+    folder = new_meeting_folder(args.name, kind)    # 이름을 주면 그것이 제목(폴더 이름은 날짜_시각)
     with open(CURRENT, "w") as f:
         f.write(folder + "\n")
-    with open(os.path.join(folder, KIND), "w", encoding="utf-8") as f:
-        f.write(kind + "\n")
     if ctx:
-        with open(os.path.join(folder, CONTEXT_FILE), "w", encoding="utf-8") as f:
+        with open(os.path.join(folder, BACKGROUND_FILE), "w", encoding="utf-8") as f:
             f.write(ctx + "\n")
-    if args.name:                                   # 이름을 주고 시작하면 그 이름이 제목(노트테이커가 바꾸지 않음)
-        with open(os.path.join(folder, TITLE_LOCK), "w", encoding="utf-8") as f:
-            f.write(args.name + "\n")
     env = f"RK_RECORDS={shlex.quote(RECORDS)} RK_RECORD_DIR={shlex.quote(folder)}"
+    if os.environ.get("RK_DATA"):   # 시험용 데이터 위치: 칸의 녹음·노트테이커가 이 위치의 교정표·용어를 읽게
+        env += f" RK_DATA={shlex.quote(os.environ['RK_DATA'])}"
     if ctx:
-        env += f" RK_CONTEXT={shlex.quote(ctx)}"
+        env += f" RK_BACKGROUND={shlex.quote(ctx)}"
     me = shlex.quote(LAUNCHER)
     source = args.source or ("system" if kind in SYSTEM_KINDS else "mic")
     rec_opts = ""
@@ -176,6 +181,11 @@ def run_start(args):
     print(f"종류: {kind}")
     print(f"소리: {'시험용 ' + ('파일' if args.input else '신호') if (args.input or args.lavfi) else SOURCE_NAME[source]}")
     print(f"배경 자료: {ctx or '없음'}")
+    try:
+        from context import meeting_note            # 받아쓰기·노트테이커가 각자 맥락 사전을 바로 읽는다. 여기서는 알림만
+        print(meeting_note())
+    except ImportError as e:
+        print(f"⚠️ 맥락 사전을 쓰지 못했습니다({e}). 이 리포에서 '설치해줘'로 PyYAML을 설치하세요")
     opened = None
     if term != "manual":
         try:

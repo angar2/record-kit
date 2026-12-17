@@ -11,4 +11,11 @@
 
 ## 결과물
 
-`data/records/날짜-이름/` 안에 `summary.md`(회의록), `transcript.md`(대화 기록), `outputs/`(어시스턴트가 만든 문서)가 생긴다.
+`data/records/날짜_시작시각/`(예: `2026-12-15_1044`) 안에 `summary.md`(회의록), `transcript.md`(대화 기록), `outputs/`(어시스턴트가 만든 문서)가 생긴다. 기록 목록은 `data/records/INDEX.md`다. 창을 닫으면 정리 세션이 열려 `draft.md`(빠짐없는 정리본)와 `final.md`(공유용 회의록)를 쓴다.
+
+## 수정 이력
+
+| 날짜 | 변경 사항 |
+|---|---|
+| 2026-12-15 | 기록 폴더 이름 날짜_시작시각, 기록 목록 INDEX.md |
+| 2026-12-17 | 결과물에 정리 세션의 draft.md·final.md 추가 |

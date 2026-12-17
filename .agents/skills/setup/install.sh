@@ -41,7 +41,7 @@ step "3. 클로드 코드와 고스티(알림만)"
 command -v claude >/dev/null 2>&1 && ok "claude 있음" || bad "claude 없음 → https://claude.com/claude-code"
 [ -d /Applications/Ghostty.app ] && ok "Ghostty.app 있음" || echo "⚠️  Ghostty.app 없음 → brew install --cask ghostty (없으면 회의 창 칸을 손으로 엽니다)"
 
-step "4. 파이썬 환경(installed/venv, numpy)"
+step "4. 파이썬 환경(installed/venv, numpy, PyYAML)"
 PY=""
 for c in python3.13 python3.12 python3.11 /opt/homebrew/bin/python3 /usr/local/bin/python3 python3; do
   p="$(command -v "$c" 2>/dev/null)" || continue
@@ -55,8 +55,8 @@ if [ -z "$PY" ]; then
   bad "3.11 이상 파이썬이 없습니다"
 else
   [ -x "$INST/venv/bin/python" ] || "$PY" -m venv "$INST/venv" || bad "venv 만들기 실패"
-  if "$INST/venv/bin/python" -c 'import numpy' >/dev/null 2>&1; then ok "venv와 numpy 있음 ($("$INST/venv/bin/python" --version))"; else
-    "$INST/venv/bin/python" -m pip install -q numpy && ok "numpy 설치" || bad "numpy 설치 실패"
+  if "$INST/venv/bin/python" -c 'import numpy, yaml' >/dev/null 2>&1; then ok "venv와 numpy, PyYAML 있음 ($("$INST/venv/bin/python" --version))"; else
+    "$INST/venv/bin/python" -m pip install -q numpy pyyaml && ok "numpy, PyYAML 설치" || bad "numpy, PyYAML 설치 실패"
   fi
 fi
 
@@ -92,12 +92,7 @@ else
   "$INST/record-kit" build-recorder || bad "녹음기 만들기 실패"
 fi
 
-step "8. 설정 파일(data/config)"
-[ -f "$ROOT/data/config/hints.txt" ] || printf '# 음성 인식에 힌트로 줄 이름과 용어. 한 줄에 하나. # 줄은 설명\n' > "$ROOT/data/config/hints.txt"
-[ -f "$ROOT/data/config/misheard.tsv" ] || printf '# 잘못 들은 말<탭>바른 말. 한 줄에 한 쌍. record-kit import-terms 용어집.md 로 가져올 수 있다\n' > "$ROOT/data/config/misheard.tsv"
-ok "hints.txt, misheard.tsv 있음"
-
-step "9. 점검"
+step "8. 점검"
 "$INST/record-kit" check || FAIL=1
 echo
 if [ "$FAIL" = 0 ]; then echo "설치 끝. 클로드 코드에서 '회의 시작해'라고 말하세요."; else echo "실패가 있습니다. 위 ❌ 줄을 보세요."; fi

@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "defaultMode": "default",
+    "allow": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Write",
+      "Edit",
+      "MultiEdit",
+      "Bash",
+      "Skill",
+      "Agent",
+      "TodoWrite"
+    ],
+    "deny": [
+      "Skill(meeting)",
+      "Skill(setup)",
+      "WebFetch",
+      "WebSearch"
+    ]
+  },
+  "claudeMdExcludes": "__EXCLUDES__"
+}

@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "__HOOKS__/inject-context.sh"
+            "command": "\"__HOOKS__/inject-context.sh\""
           }
         ]
       }
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "__HOOKS__/inject-transcript.sh"
+            "command": "\"__HOOKS__/inject-transcript.sh\""
           }
         ]
       }
@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "__HOOKS__/queue-from-reply.sh"
+            "command": "\"__HOOKS__/queue-from-reply.sh\""
           }
         ]
       }

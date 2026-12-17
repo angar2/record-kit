@@ -3,10 +3,9 @@ import argparse, shutil, collections, datetime, io, json, os, re, shlex, signal,
 import sys, threading, queue, time, uuid, wave, urllib.request, math, unicodedata
 
 from common import hms, now, pid_alive, read_json, read_lines, write_json
-from folder import current_folder, folder_kind, read_state, recorder_alive, title_lock
-from paths import CONTEXT_FILE, NOTETAKER_DIR, NOTETAKER_PROMPT, ANSWERS, CORRECT_STATUS, FINAL_STATE, LIVE, NOTE_PREV, NOTE_PROGRESS, OWNER, QUEUE, REFLECT, SUMMARY, SUM_STATUS, TEMPLATES_DIR, TITLE_LOCK, TRANSCRIPT
+from folder import current_folder, folder_kind, read_state, recorder_alive, title_lock, write_index
+from paths import BACKGROUND_FILE, NOTETAKER_DIR, NOTETAKER_PROMPT, ANSWERS, CORRECT_STATUS, FINAL_STATE, LIVE, NOTE_PREV, NOTE_PROGRESS, OWNER, QUEUE, REFLECT, SUMMARY, SUM_STATUS, TEMPLATES_DIR, TITLE_LOCK, TRANSCRIPT
 from settings import agent_settings
-from transcribe import term_list
 
 def load_template(kind):
     """templates/<종류>.md → {kind, desc, shape, secs, rules, ask}.
@@ -100,6 +99,15 @@ def run_summarize(args):
         n_tr = st["tr"] if st["tr"] <= len(tl) else 0
         return tl, ql, al, n_tr, len(tl) - n_tr + max(0, len(ql) - st["queue"]) + max(0, len(al) - st["ans"])
 
+    def meeting_terms(tl):
+        """대화 기록에 나온 사람·조직·용어를 맥락 사전에서 골라 한 줄씩. 사전이 없거나 깨지면 빈 목록."""
+        try:
+            from context import Book, brief
+            book = Book()
+            return brief(book, "\n".join(tl)) if book.exists() else []
+        except Exception:
+            return []
+
     def correcting():
         return pid_alive((read_json(os.path.join(folder, CORRECT_STATUS)) or {}).get("pid"))
 
@@ -111,10 +119,10 @@ def run_summarize(args):
         new_ans = al[st["ans"]:] if st["ans"] <= len(al) else al
         next_q = max(st["maxq"], max_q(prev)) + 1
         asked = any(re.match(r"\[[\d:]+\]\s*제목\s*\|", l) for l in new_q)
-        lock = None if asked else title_lock(folder)     # 지크가 제목을 바꾸라고 했으면 이번만 고정을 풀고 새 제목을 받는다
+        lock = None if asked else title_lock(folder)     # 사용자가 제목을 바꾸라고 했으면 이번만 고정을 풀고 새 제목을 받는다
         parts = [f"이름: {name}", f"종류: {tpl['kind']}", f"지금 시각: {hms(now())}", f"다음 Q 번호: Q{next_q}",
                  *([f"제목(고정): {lock}"] if lock else []),
-                 "회의 용어: " + (", ".join(term_list()) or "(없음)"), "",
+                 "=== 회의 용어(맥락 사전에서 이 대화 기록에 나온 것) ===", "\n".join(meeting_terms(tl)) or "(없음)", "",
                  "=== 이전 정리 ===", prev or "(아직 없음)", "",
                  *(["=== 같은 회의의 실시간 기록(소리를 다르게 잘라 받아쓴 다른 기록. 아래 보정본에서 빠지거나 뭉개진 말을 보완하는 데만 쓴다) ===",
                      "\n".join(l for l in read_lines(os.path.join(folder, LIVE)) if l.startswith("[")) or "(없음)", ""] if final else []),
@@ -123,7 +131,7 @@ def run_summarize(args):
                   f"=== 새 대화 기록 줄 ({len(new_tr)}줄{', 기록이 다시 쓰여 처음부터 전부 다시 줌' if n_tr == 0 and st['tr'] > len(tl) else ''}) ==="),
                  "\n".join(new_tr) or "(없음)", "",
                  f"=== 확인 필요 답 (새것 {len(new_ans)}줄) ===", "\n".join(new_ans) or "(없음)", "",
-                 f"=== 대기 목록: 지크 요청으로 어시스턴트가 올린 반영할 것 (새것 {len(new_q)}줄) ===", "\n".join(new_q) or "(없음)"]
+                 f"=== 대기 목록: 사용자 요청으로 어시스턴트가 올린 반영할 것 (새것 {len(new_q)}줄) ===", "\n".join(new_q) or "(없음)"]
         t0 = now()
         sstat(busy=True)
         out = call_claude("\n".join(parts), args, tpl, timeout=900 if final else 300)
@@ -138,6 +146,10 @@ def run_summarize(args):
             if t:
                 with open(os.path.join(folder, TITLE_LOCK), "w", encoding="utf-8") as f:
                     f.write(t + "\n")
+        try:
+            write_index()                             # 제목이 바뀌었을 수 있다
+        except OSError:
+            pass
         st["tr"], st["queue"], st["ans"] = len(tl), len(ql), len(al)
         st["maxq"] = max(next_q - 1, max_q(out))
         write_json(statepath, st)
@@ -156,9 +168,27 @@ def run_summarize(args):
         except (OSError, ValueError):
             return True                       # 손으로 띄운 노트테이커(칸 없음)는 스스로 끝내지 않는다
 
+    if getattr(args, "once", False):              # 창이 닫힌 뒤: 보정본이 새로 나왔으면 보정본으로, 아니면 남은 줄로 한 번
+        fin = final_done_at()
+        final = bool(fin and fin > st["final_at"])
+        if not final and pending()[4] == 0:
+            print("새로 정리할 것이 없습니다.", flush=True)
+            return 0
+        try:
+            do_pass(final=final)
+        except Exception as e:
+            sstat(busy=False, err=str(e)[:120])
+            print(f"정리 실패, 앞 정리 유지: {e}", flush=True)
+            return 1
+        if final:
+            st["final_at"] = fin
+            write_json(statepath, st)
+        print(f"{hms(now())} 정리({'보정본으로 다시' if final else '남은 줄'}) 한 번 끝", flush=True)
+        return 0
     print(f"노트테이커: 회의 폴더 {folder}, 종류 {tpl['kind']}, 녹음 중엔 {args.interval:.0f}초마다 정리(새 줄이 있을 때만)", flush=True)
     next_at = now() + args.interval
     sstat(next_at=next_at)
+    final_fails = 0                               # 보정본 정리 연속 실패 수(FINAL_TRIES번이면 포기: 안 그러면 끝없이 다시 부르고 꺼지지도 않는다)
     while not stop["v"]:
         time.sleep(1)
         rec = read_state(folder).get("state")
@@ -193,6 +223,14 @@ def run_summarize(args):
         except Exception as e:
             sstat(busy=False, err=str(e)[:120])
             print(f"{hms(now())} 정리 실패, 앞 정리 유지: {e}", flush=True)
+            if sst["phase"] == "final":
+                final_fails += 1
+                if final_fails >= FINAL_TRIES:
+                    st["final_at"] = fin
+                    write_json(statepath, st)
+                    sstat(phase="live")
+                    final_fails = 0
+                    print(f"{hms(now())} 보정본 정리를 {FINAL_TRIES}번 실패해 그만둡니다(대화 기록은 보정본, 회의록은 앞 정리)", flush=True)
             next_at = now() + args.interval
             time.sleep(10)
         if now() >= next_at:
@@ -208,6 +246,9 @@ def run_summarize(args):
     print("노트테이커를 끕니다.", flush=True)
     sstat(busy=False)
     return 0
+
+
+FINAL_TRIES = 3
 
 
 # ── 정리 해석과 바뀐 줄 판정 ──
@@ -238,7 +279,7 @@ def info_block(folder, title, kind):
         mins = max(0, (int(b[:2]) * 60 + int(b[3:5])) - (int(a[:2]) * 60 + int(a[3:5])))
         span = f"{a[:5]} ~ {b[:5]} (" + (f"{mins // 60}시간 {mins % 60}분" if mins >= 60 else f"{mins}분") + ")"
     try:
-        ctx = open(os.path.join(folder, CONTEXT_FILE), encoding="utf-8").read().strip() or "없음"
+        ctx = open(os.path.join(folder, BACKGROUND_FILE), encoding="utf-8").read().strip() or "없음"
     except OSError:
         ctx = "없음"
     try:
